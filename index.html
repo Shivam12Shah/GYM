@@ -1,0 +1,1385 @@
+<!DOCTYPE html>
+<html lang="en" class="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>PulseOps v2.0 — Multi-Branch Gym Management SaaS Demo</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script>
+    tailwind.config = {
+      darkMode: 'class',
+      theme: {
+        extend: {
+          colors: {
+            slate: {
+              950: '#070b14',
+            }
+          }
+        }
+      }
+    };
+  </script>
+  <style>
+    /* Custom scrollbar for dense SaaS tables and drawers */
+    ::-webkit-scrollbar { width: 6px; height: 6px; }
+    ::-webkit-scrollbar-track { background: #0f172a; }
+    ::-webkit-scrollbar-thumb { background: #334155; border-radius: 9999px; }
+    ::-webkit-scrollbar-thumb:hover { background: #475569; }
+
+    @keyframes pulseGlow {
+      0%, 100% { box-shadow: 0 0 0 0 rgba(16, 185, 129, 0.35); }
+      50% { box-shadow: 0 0 0 8px rgba(16, 185, 129, 0); }
+    }
+    .glow-emerald { animation: pulseGlow 2.4s infinite; }
+  </style>
+</head>
+<body class="bg-slate-950 text-slate-100 min-h-screen antialiased selection:bg-emerald-500/30 selection:text-emerald-200">
+  <div id="app" class="min-h-screen flex flex-col"></div>
+
+  <script>
+    /**
+     * PulseOps v2.0 — Interactive SaaS Demo
+     * Single-file self-contained application simulating the MERN spec:
+     * - 3-Tier RBAC + Geofence Haversine Verification
+     * - Role-based Dashboards (Owner, Manager, Trainer/PT, Ground Staff)
+     * - 3-Step Interactive Enquiry & Package Explainer Wizard
+     * - 6 Automated node-cron Workflows + Live Toast/Activity Log
+     */
+
+    // =========================================================================
+    // 1. Haversine Geofence Helper (mirrors backend utils/geofence.js)
+    // =========================================================================
+    function haversineMeters(lat1, lng1, lat2, lng2) {
+      const toRad = (deg) => (deg * Math.PI) / 180;
+      const R = 6371000; // Earth radius in meters
+      const dLat = toRad(lat2 - lat1);
+      const dLng = toRad(lng2 - lng1);
+      const a =
+        Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+        Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) *
+        Math.sin(dLng / 2) * Math.sin(dLng / 2);
+      const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+      return Math.round(R * c);
+    }
+
+    const INR = (n) =>
+      new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', maximumFractionDigits: 0 }).format(n || 0);
+
+    // =========================================================================
+    // 2. Initial Mock Database State
+    // =========================================================================
+    const state = {
+      activeBranchId: 'ptp',
+      activeRole: 'owner', // 'owner' | 'manager' | 'trainer' | 'staff'
+      activeTab: 'dashboard', // 'dashboard' | 'enquiry' | 'cron'
+      ownerDrillDownBranch: 'all',
+
+      // Geofence simulation state
+      geoMode: 'inside', // 'inside' | 'outside' | 'exempt' | 'spoof'
+      gpsAccuracyMeters: 14,
+      simulatedDistanceMeters: 28,
+      loginModalOpen: false,
+      loginStatus: 'idle', // 'idle' | 'verifying' | 'success' | 'denied'
+      loginMessage: '',
+      loginEmail: 'rahul.verma@pulseops.in',
+
+      // Branches (Bhopal coordinates for realistic Haversine math)
+      branches: {
+        ptp: {
+          id: 'ptp',
+          name: 'Prakash Tarun Pushkar',
+          shortName: 'PTP Branch',
+          address: 'TT Nagar, Bhopal',
+          lat: 23.2375,
+          lng: 77.3982,
+          allowedRadiusMeters: 100,
+          revenue: 482000,
+          dues: 64500,
+          activeMembers: 412,
+          ptUtilization: 84,
+          conversions: 38
+        },
+        jk: {
+          id: 'jk',
+          name: 'J.K. Road',
+          shortName: 'J.K. Road',
+          address: 'Govindpura Industrial Area, Bhopal',
+          lat: 23.2588,
+          lng: 77.4561,
+          allowedRadiusMeters: 100,
+          revenue: 369000,
+          dues: 51200,
+          activeMembers: 318,
+          ptUtilization: 76,
+          conversions: 29
+        },
+        eidgah: {
+          id: 'eidgah',
+          name: 'Eid-Gah',
+          shortName: 'Eid-Gah Hills',
+          address: 'Shamla Hills / Eid-Gah, Bhopal',
+          lat: 23.2624,
+          lng: 77.3914,
+          allowedRadiusMeters: 80,
+          revenue: 294000,
+          dues: 38900,
+          activeMembers: 246,
+          ptUtilization: 71,
+          conversions: 22
+        }
+      },
+
+      // Payments / Dues
+      payments: [
+        { id: 'PAY-101', branchId: 'ptp', member: 'Ananya Sharma', phone: '9826011223', pkg: 'Combo PT+GT (6M)', dueDate: 'Today', total: 24500, paid: 16500, dueAmount: 8000, status: 'Due Today' },
+        { id: 'PAY-102', branchId: 'ptp', member: 'Vikramaditya Rao', phone: '9826044556', pkg: 'Personal Training (3M)', dueDate: 'Today', total: 19000, paid: 12000, dueAmount: 7000, status: 'Due Today' },
+        { id: 'PAY-103', branchId: 'jk', member: 'Priya Nair', phone: '9826077889', pkg: 'GF/GRP Activity (12M)', dueDate: 'In 2 Days', total: 15800, paid: 10800, dueAmount: 5000, status: 'Upcoming' },
+        { id: 'PAY-104', branchId: 'eidgah', member: 'Farhan Siddiqui', phone: '9826099001', pkg: 'Master Training (6M)', dueDate: 'Today', total: 32000, paid: 25500, dueAmount: 6500, status: 'Due Today' }
+      ],
+
+      // Expiring Offers
+      expiringOffers: [
+        { id: 'ENQ-881', branchId: 'ptp', formNo: 'PTP-2041', name: 'Rohan Malhotra', interest: 'Combo PT+GT (6M)', validTill: 'Today 8:00 PM', deal: 21500 },
+        { id: 'ENQ-882', branchId: 'jk', formNo: 'JKR-1192', name: 'Neha Joshi', interest: 'GF/Badminton (3M)', validTill: 'Today 6:00 PM', deal: 6200 },
+        { id: 'ENQ-883', branchId: 'eidgah', formNo: 'EID-0544', name: 'Kabir Khan', interest: 'Personal Training (3M)', validTill: 'Tomorrow', deal: 17500 }
+      ],
+
+      // Staff Daily Logs for Manager Approval
+      staffLogs: [
+        { id: 'LOG-1', branchId: 'ptp', staff: 'Chef Arif', dept: 'Cafe / Kitchen', time: '08:40 AM', summary: 'Whey stock check + 18 protein shakes sold', status: 'Pending' },
+        { id: 'LOG-2', branchId: 'ptp', staff: 'Suresh (Parking)', dept: 'Parking', time: '09:15 AM', summary: '64 two-wheelers, 19 cars logged; 0 incidents', status: 'Pending' },
+        { id: 'LOG-3', branchId: 'jk', staff: 'Meena (Reception)', dept: 'Reception', time: '10:05 AM', summary: 'Collected ₹12,500 cash renewals', status: 'Approved' },
+        { id: 'LOG-4', branchId: 'eidgah', staff: 'Chef Deepak', dept: 'Cafe / Kitchen', time: '11:20 AM', summary: 'Oats & egg tray restock bill ₹2,450', status: 'Pending' }
+      ],
+
+      // Geofence Login Logs
+      geofenceLogs: [
+        { id: 'GL-1', branchId: 'ptp', user: 'Deepak Patel (Manager)', role: 'Manager', dist: '18m', accuracy: '11m', time: '07:55 AM', result: 'ALLOWED' },
+        { id: 'GL-2', branchId: 'ptp', user: 'Coach Kavita (PT)', role: 'Trainer', dist: '34m', accuracy: '15m', time: '08:02 AM', result: 'ALLOWED' },
+        { id: 'GL-3', branchId: 'jk', user: 'Sandeep Roy (Staff)', role: 'Ground Staff', dist: '214m', accuracy: '18m', time: '08:19 AM', result: '403 BLOCKED' },
+        { id: 'GL-4', branchId: 'eidgah', user: 'Owner (Super Admin)', role: 'Owner', dist: 'Exempt', accuracy: '22m', time: '09:10 AM', result: 'EXEMPT' }
+      ],
+
+      // PT Clients for Trainer Dashboard
+      ptClients: [
+        {
+          id: 'PT-1',
+          branchId: 'ptp',
+          name: 'Siddharth Mehta',
+          pkg: 'Personal Training (3M)',
+          sessionsLeft: 14,
+          expiry: '2027-02-18',
+          weightKg: 84.5,
+          bmi: 27.6,
+          alerts: ['High BP', 'Back Pain'],
+          trainer: 'Coach Kavita',
+          lastSession: 'Upper body mobility + light cable rows'
+        },
+        {
+          id: 'PT-2',
+          branchId: 'ptp',
+          name: 'Pooja Tiwari',
+          pkg: 'Combo PT+GT (6M)',
+          sessionsLeft: 29,
+          expiry: '2027-05-10',
+          weightKg: 63.2,
+          bmi: 23.1,
+          alerts: ['Knee OA'],
+          trainer: 'Coach Kavita',
+          lastSession: 'Glute bridges, elliptical low-impact'
+        },
+        {
+          id: 'PT-3',
+          branchId: 'jk',
+          name: 'Harshvardhan Dubey',
+          pkg: 'Master Training (6M)',
+          sessionsLeft: 41,
+          expiry: '2027-06-01',
+          weightKg: 91.0,
+          bmi: 29.4,
+          alerts: ['Diabetes', 'Cervical'],
+          trainer: 'Coach Aman',
+          lastSession: 'Postural isometric holds + brisk walk'
+        },
+        {
+          id: 'PT-4',
+          branchId: 'eidgah',
+          name: 'Zoya Qureshi',
+          pkg: 'Personal Training (1M)',
+          sessionsLeft: 5,
+          expiry: '2027-01-12',
+          weightKg: 58.0,
+          bmi: 21.8,
+          alerts: ['Surgery'],
+          trainer: 'Coach Nisha',
+          lastSession: 'Core stability clearance check'
+        }
+      ],
+
+      trainersList: ['Coach Kavita', 'Coach Aman', 'Coach Nisha', 'Coach Tariq'],
+
+      // Ground Staff logs
+      parkingLogs: [
+        { id: 'PK-1', branchId: 'ptp', vehicle: 'MP04-CD-4419', type: 'Car', slot: 'A-12', time: '12:10 PM', status: 'Parked' },
+        { id: 'PK-2', branchId: 'ptp', vehicle: 'MP04-SX-8821', type: 'Bike', slot: 'B-04', time: '12:28 PM', status: 'Parked' }
+      ],
+      cafeStock: [
+        { id: 'CF-1', branchId: 'ptp', item: 'Whey Isolate Tub (2kg)', qty: 6, unitCost: 4200, status: 'OK' },
+        { id: 'CF-2', branchId: 'ptp', item: 'Rolled Oats (5kg)', qty: 2, unitCost: 850, status: 'Low Stock' },
+        { id: 'CF-3', branchId: 'ptp', item: 'Egg Trays (30 pcs)', qty: 11, unitCost: 210, status: 'OK' }
+      ],
+      receptionCheckins: [
+        { id: 'RC-1', branchId: 'ptp', member: 'Ananya Sharma', slot: 'Morning / Noon', time: '12:05 PM', duesFlag: '₹8,000 Due' },
+        { id: 'RC-2', branchId: 'ptp', member: 'Devansh Jain', slot: 'Afternoon', time: '12:44 PM', duesFlag: 'Cleared' }
+      ],
+
+      // Enquiry Wizard state
+      enquiryWizard: {
+        step: 1,
+        name: '',
+        phone: '',
+        age: '28',
+        gender: 'Male',
+        heightCm: '174',
+        weightKg: '78',
+        timeSlot: 'Evening (6-8 PM)',
+        medicals: [],
+        category: 'Combo PT+GT',
+        durationMonths: 6,
+        customDeal: '',
+        paidAmount: '',
+        paymentMode: 'UPI',
+        nextDueDate: '2027-01-26',
+        remarks: '',
+        submittedList: []
+      },
+
+      // Cron Jobs (6 schedules from spec)
+      cronJobs: [
+        { id: 'C1', schedule: '0 9 * * *', label: 'Daily 9:00 AM', name: 'Payment Due Reminder', desc: 'Finds dueAmount > 0 due today/in 2 days; queues WhatsApp/SMS & flags Manager.', lastRun: 'Today, 09:00 AM' },
+        { id: 'C2', schedule: '30 9 * * *', label: 'Daily 9:30 AM', name: 'Offer Expiry Alert', desc: 'Alerts Counselors about enquiries whose offerValidTill expires today.', lastRun: 'Today, 09:30 AM' },
+        { id: 'C3', schedule: '0 10 * * *', label: 'Daily 10:00 AM', name: 'Membership & PT Renewal Alert', desc: 'Flags gym memberships or PT packages expiring within 7 days.', lastRun: 'Today, 10:00 AM' },
+        { id: 'C4', schedule: '0 11 * * *', label: 'Daily 11:00 AM', name: 'Absentee / Missing Login Check', desc: 'Checks scheduled Trainers/Staff missing geofenced check-in.', lastRun: 'Today, 11:00 AM' },
+        { id: 'C5', schedule: '30 22 * * *', label: 'Daily 10:30 PM', name: 'End-of-Day Owner Digest', desc: 'Aggregates branch collections, dues, PT sessions & unapproved logs.', lastRun: 'Yesterday, 10:30 PM' },
+        { id: 'C6', schedule: '0 23 * * 0', label: 'Weekly Sun 11:00 PM', name: 'Database Backup & Cleanup', desc: 'Triggers MongoDB snapshot and archives old operational logs.', lastRun: 'Sun, 11:00 PM' }
+      ],
+
+      // Activity / Toast log
+      activityLog: [
+        { id: 'ACT-1', time: '12:55 PM', text: 'Geofence verified at Prakash Tarun Pushkar (28m / 100m)', tone: 'emerald' },
+        { id: 'ACT-2', time: '11:00 AM', text: 'Cron [0 11 * * *] Absentee Check completed — 0 missing at PTP', tone: 'sky' }
+      ],
+      toast: null,
+      staffSubTab: 'parking'
+    };
+
+    // Package Pricing Matrix (INR base price)
+    const PACKAGE_CATEGORIES = [
+      { name: 'GF/Badminton', facilities: 'Gym Floor + Badminton Court Access', basePerMonth: 1800 },
+      { name: 'GF/GRP Activity', facilities: 'Gym Floor + Group Classes (Zumba, Yoga, HIIT)', basePerMonth: 2200 },
+      { name: 'Combo PT+GT', facilities: 'Group Classes + 12 PT Sessions/mo + Diet Check', basePerMonth: 4100 },
+      { name: 'Personal Training', facilities: '1-on-1 Dedicated Coach + Custom Macro Plan', basePerMonth: 6200 },
+      { name: 'Master Training', facilities: 'All Facilities + Priority PT + Recovery & Sauna', basePerMonth: 8500 }
+    ];
+    const DURATIONS = [1, 3, 4, 6, 12];
+    const MEDICAL_FLAGS = ['High BP', 'Diabetes', 'Back Pain', 'Knee OA', 'Cervical', 'Surgery'];
+
+    function calculatePackagePricing(categoryName, durationMonths) {
+      const cat = PACKAGE_CATEGORIES.find((c) => c.name === categoryName) || PACKAGE_CATEGORIES[0];
+      const discountFactor =
+        durationMonths === 12 ? 0.78 :
+        durationMonths === 6 ? 0.85 :
+        durationMonths === 4 ? 0.9 :
+        durationMonths === 3 ? 0.94 : 1;
+      const packagePrice = Math.round((cat.basePerMonth * durationMonths * discountFactor) / 100) * 100;
+      const registrationFee = 500;
+      const subtotal = packagePrice + registrationFee;
+      const gst = Math.round(subtotal * 0.18);
+      const total = subtotal + gst;
+      return { packagePrice, registrationFee, gst, total, facilities: cat.facilities };
+    }
+
+    // =========================================================================
+    // 3. Geofence & Toast Helpers
+    // =========================================================================
+    function applyGeofenceMode(mode) {
+      state.geoMode = mode;
+      const branch = state.branches[state.activeBranchId];
+      if (mode === 'inside') {
+        state.simulatedDistanceMeters = 28;
+        state.gpsAccuracyMeters = 14;
+      } else if (mode === 'outside') {
+        state.simulatedDistanceMeters = branch.allowedRadiusMeters + 145;
+        state.gpsAccuracyMeters = 16;
+      } else if (mode === 'exempt') {
+        state.simulatedDistanceMeters = 4200;
+        state.gpsAccuracyMeters = 24;
+      } else if (mode === 'spoof') {
+        state.simulatedDistanceMeters = 19;
+        state.gpsAccuracyMeters = 240;
+      }
+      pushToast(`Geofence mode: ${mode.toUpperCase()}`, mode === 'outside' || mode === 'spoof' ? 'rose' : 'emerald');
+      render();
+    }
+
+    function getGeofenceEvaluation() {
+      const branch = state.branches[state.activeBranchId];
+      const isOwner = state.activeRole === 'owner';
+      if (isOwner || state.geoMode === 'exempt') {
+        return {
+          allowed: true,
+          code: 'EXEMPT',
+          label: 'Owner Exempt',
+          badgeClass: 'bg-violet-500/15 text-violet-300 border-violet-500/40',
+          detail: 'Global login enabled'
+        };
+      }
+      if (state.gpsAccuracyMeters > 150 || state.geoMode === 'spoof') {
+        return {
+          allowed: false,
+          code: 'SPOOF_RISK',
+          label: `Spoof Risk (${state.gpsAccuracyMeters}m acc)`,
+          badgeClass: 'bg-amber-500/15 text-amber-300 border-amber-500/40',
+          detail: 'Accuracy > 150m rejected'
+        };
+      }
+      const inside = state.simulatedDistanceMeters <= branch.allowedRadiusMeters;
+      if (inside) {
+        return {
+          allowed: true,
+          code: '200_OK',
+          label: `${state.simulatedDistanceMeters}m / ${branch.allowedRadiusMeters}m`,
+          badgeClass: 'bg-emerald-500/15 text-emerald-300 border-emerald-500/40 glow-emerald',
+          detail: 'Inside geofence'
+        };
+      }
+      return {
+        allowed: false,
+        code: '403_BLOCKED',
+        label: `${state.simulatedDistanceMeters}m / ${branch.allowedRadiusMeters}m`,
+        badgeClass: 'bg-rose-500/15 text-rose-300 border-rose-500/40',
+        detail: '403 Outside premises'
+      };
+    }
+
+    function pushToast(text, tone = 'emerald') {
+      const now = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+      state.toast = { text, tone };
+      state.activityLog.unshift({ id: 'ACT-' + Date.now(), time: now, text, tone });
+      if (state.activityLog.length > 18) state.activityLog.pop();
+      clearTimeout(window.__toastTimer);
+      window.__toastTimer = setTimeout(() => {
+        state.toast = null;
+        render();
+      }, 3600);
+    }
+
+    // =========================================================================
+    // 4. UI Renderers
+    // =========================================================================
+    function renderTopBar() {
+      const branch = state.branches[state.activeBranchId];
+      const geo = getGeofenceEvaluation();
+
+      return `
+        <header class="sticky top-0 z-30 bg-slate-950/90 backdrop-blur border-b border-slate-800">
+          <div class="max-w-7xl mx-auto px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+            <!-- Brand -->
+            <div class="flex items-center gap-3">
+              <div class="h-9 w-9 rounded-xl bg-gradient-to-br from-emerald-400 to-cyan-600 flex items-center justify-center font-black text-slate-950 text-sm shadow-lg shadow-emerald-500/20">
+                PO
+              </div>
+              <div>
+                <div class="flex items-center gap-2">
+                  <span class="font-bold tracking-tight text-white">PulseOps</span>
+                  <span class="text-[11px] px-1.5 py-0.5 rounded bg-slate-800 text-slate-300 border border-slate-700">v2.0 MERN</span>
+                </div>
+                <p class="text-xs text-slate-400 hidden sm:block">${branch.address}</p>
+              </div>
+            </div>
+
+            <!-- Switchers -->
+            <div class="flex flex-wrap items-center gap-2">
+              <select id="branchSwitcher" class="bg-slate-900 border border-slate-700 text-slate-100 text-xs sm:text-sm rounded-lg px-3 py-2 focus:outline-none focus:border-emerald-500">
+                ${Object.values(state.branches).map(b => `
+                  <option value="${b.id}" ${b.id === state.activeBranchId ? 'selected' : ''}>${b.name}</option>
+                `).join('')}
+              </select>
+
+              <select id="roleSwitcher" class="bg-slate-900 border border-slate-700 text-slate-100 text-xs sm:text-sm rounded-lg px-3 py-2 focus:outline-none focus:border-emerald-500">
+                <option value="owner" ${state.activeRole === 'owner' ? 'selected' : ''}>Owner (Super Admin)</option>
+                <option value="manager" ${state.activeRole === 'manager' ? 'selected' : ''}>Branch Manager</option>
+                <option value="trainer" ${state.activeRole === 'trainer' ? 'selected' : ''}>Trainer / PT</option>
+                <option value="staff" ${state.activeRole === 'staff' ? 'selected' : ''}>Ground Staff</option>
+              </select>
+
+              <!-- Geofence Status Pill -->
+              <button id="openLoginModalBtn" class="inline-flex items-center gap-2 px-3 py-2 rounded-lg border text-xs font-medium transition ${geo.badgeClass}">
+                <span class="h-2 w-2 rounded-full ${geo.allowed ? 'bg-emerald-400' : 'bg-rose-400'}"></span>
+                <span>${geo.label}</span>
+                <span class="opacity-75 hidden md:inline">• Login Test</span>
+              </button>
+            </div>
+          </div>
+
+          <!-- Geofence Simulation Controls Strip -->
+          <div class="bg-slate-900/70 border-t border-slate-800/80">
+            <div class="max-w-7xl mx-auto px-4 py-2 flex flex-wrap items-center justify-between gap-2 text-xs">
+              <div class="flex flex-wrap items-center gap-1.5">
+                <span class="text-slate-400 mr-1 font-medium">GPS Sim:</span>
+                <button data-geo="inside" class="px-2.5 py-1 rounded-md border ${state.geoMode === 'inside' ? 'bg-emerald-500/20 border-emerald-500 text-emerald-200' : 'bg-slate-800 border-slate-700 text-slate-300 hover:bg-slate-700'}">Inside Geofence</button>
+                <button data-geo="outside" class="px-2.5 py-1 rounded-md border ${state.geoMode === 'outside' ? 'bg-rose-500/20 border-rose-500 text-rose-200' : 'bg-slate-800 border-slate-700 text-slate-300 hover:bg-slate-700'}">Outside 403 Blocked</button>
+                <button data-geo="exempt" class="px-2.5 py-1 rounded-md border ${state.geoMode === 'exempt' ? 'bg-violet-500/20 border-violet-500 text-violet-200' : 'bg-slate-800 border-slate-700 text-slate-300 hover:bg-slate-700'}">Owner Exempt</button>
+                <button data-geo="spoof" class="px-2.5 py-1 rounded-md border ${state.geoMode === 'spoof' ? 'bg-amber-500/20 border-amber-500 text-amber-200' : 'bg-slate-800 border-slate-700 text-slate-300 hover:bg-slate-700'}">Spoof Accuracy &gt;150m</button>
+              </div>
+
+              <!-- Primary Navigation Tabs -->
+              <nav class="flex items-center gap-1">
+                <button data-tab="dashboard" class="px-3 py-1 rounded-md font-medium ${state.activeTab === 'dashboard' ? 'bg-emerald-500 text-slate-950' : 'text-slate-300 hover:bg-slate-800'}">Dashboard</button>
+                <button data-tab="enquiry" class="px-3 py-1 rounded-md font-medium ${state.activeTab === 'enquiry' ? 'bg-emerald-500 text-slate-950' : 'text-slate-300 hover:bg-slate-800'}">+ Enquiry & Explainer</button>
+                <button data-tab="cron" class="px-3 py-1 rounded-md font-medium ${state.activeTab === 'cron' ? 'bg-emerald-500 text-slate-950' : 'text-slate-300 hover:bg-slate-800'}">Cron Jobs (6)</button>
+              </nav>
+            </div>
+          </div>
+        </header>
+      `;
+    }
+
+    function renderOwnerDashboard() {
+      const allBranches = Object.values(state.branches);
+      const selected = state.ownerDrillDownBranch === 'all'
+        ? {
+            name: 'All Branches (Consolidated)',
+            revenue: allBranches.reduce((s, b) => s + b.revenue, 0),
+            dues: allBranches.reduce((s, b) => s + b.dues, 0),
+            activeMembers: allBranches.reduce((s, b) => s + b.activeMembers, 0),
+            ptUtilization: Math.round(allBranches.reduce((s, b) => s + b.ptUtilization, 0) / allBranches.length)
+          }
+        : state.branches[state.ownerDrillDownBranch];
+
+      const activeBranch = state.branches[state.activeBranchId];
+      const maxRev = Math.max(...allBranches.map(b => b.revenue));
+
+      return `
+        <section class="space-y-6">
+          <div class="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h1 class="text-xl sm:text-2xl font-bold text-white">Owner Master Dashboard</h1>
+              <p class="text-sm text-slate-400">Multi-branch KPIs, Haversine geofence controls & conversion telemetry</p>
+            </div>
+            <div class="flex items-center gap-2">
+              <label class="text-xs text-slate-400">Drill-down:</label>
+              <select id="ownerDrillDown" class="bg-slate-900 border border-slate-700 rounded-lg px-3 py-1.5 text-sm">
+                <option value="all" ${state.ownerDrillDownBranch === 'all' ? 'selected' : ''}>All 3 Branches</option>
+                ${allBranches.map(b => `<option value="${b.id}" ${state.ownerDrillDownBranch === b.id ? 'selected' : ''}>${b.name}</option>`).join('')}
+              </select>
+            </div>
+          </div>
+
+          <!-- KPI Cards -->
+          <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+            <div class="bg-slate-900/90 border border-slate-800 rounded-2xl p-4">
+              <p class="text-xs text-slate-400 uppercase tracking-wider">Revenue (${selected.name.split(' ')[0]})</p>
+              <p class="text-2xl font-bold text-emerald-400 mt-1">${INR(selected.revenue)}</p>
+              <p class="text-xs text-slate-500 mt-1">+14.2% vs last cycle</p>
+            </div>
+            <div class="bg-slate-900/90 border border-slate-800 rounded-2xl p-4">
+              <p class="text-xs text-slate-400 uppercase tracking-wider">Pending Dues</p>
+              <p class="text-2xl font-bold text-amber-400 mt-1">${INR(selected.dues)}</p>
+              <p class="text-xs text-slate-500 mt-1">Auto-reminded at 09:00 AM</p>
+            </div>
+            <div class="bg-slate-900/90 border border-slate-800 rounded-2xl p-4">
+              <p class="text-xs text-slate-400 uppercase tracking-wider">Active Members</p>
+              <p class="text-2xl font-bold text-white mt-1">${selected.activeMembers}</p>
+              <p class="text-xs text-slate-500 mt-1">GF, GRP & PT cohorts</p>
+            </div>
+            <div class="bg-slate-900/90 border border-slate-800 rounded-2xl p-4">
+              <p class="text-xs text-slate-400 uppercase tracking-wider">PT Utilization</p>
+              <p class="text-2xl font-bold text-cyan-400 mt-1">${selected.ptUtilization}%</p>
+              <p class="text-xs text-slate-500 mt-1">Assigned trainer capacity</p>
+            </div>
+          </div>
+
+          <div class="grid grid-cols-1 lg:grid-cols-3 gap-6">
+            <!-- Branch Comparison Bars -->
+            <div class="lg:col-span-2 bg-slate-900/90 border border-slate-800 rounded-2xl p-5 space-y-4">
+              <div class="flex items-center justify-between">
+                <h2 class="font-semibold text-white">Branch Comparison & Revenue Bars</h2>
+                <span class="text-xs text-slate-400">MongoDB Aggregation Preview</span>
+              </div>
+              <div class="space-y-4">
+                ${allBranches.map(b => {
+                  const pct = Math.round((b.revenue / maxRev) * 100);
+                  return `
+                    <div class="space-y-1.5">
+                      <div class="flex justify-between text-sm">
+                        <span class="font-medium text-slate-200">${b.name} <span class="text-xs text-slate-400">(${b.conversions} conversions)</span></span>
+                        <span class="text-emerald-400 font-semibold">${INR(b.revenue)}</span>
+                      </div>
+                      <div class="h-3 w-full bg-slate-800 rounded-full overflow-hidden">
+                        <div class="h-full bg-gradient-to-r from-emerald-500 to-cyan-400 rounded-full" style="width:${pct}%"></div>
+                      </div>
+                      <div class="flex justify-between text-[11px] text-slate-400">
+                        <span>Active: ${b.activeMembers} • PT Util: ${b.ptUtilization}%</span>
+                        <span>Radius: ${b.allowedRadiusMeters}m</span>
+                      </div>
+                    </div>
+                  `;
+                }).join('')}
+              </div>
+            </div>
+
+            <!-- Interactive Geofence Configurator -->
+            <div class="bg-slate-900/90 border border-slate-800 rounded-2xl p-5 space-y-4">
+              <div>
+                <h2 class="font-semibold text-white">Geofence Radius Configurator</h2>
+                <p class="text-xs text-slate-400 mt-0.5">PATCH /api/branches/${activeBranch.id}/geofence</p>
+              </div>
+              <div class="p-3 rounded-xl bg-slate-950 border border-slate-800 text-xs space-y-1">
+                <div class="flex justify-between"><span class="text-slate-400">Branch:</span><span class="text-white font-medium">${activeBranch.name}</span></div>
+                <div class="flex justify-between"><span class="text-slate-400">Coordinates:</span><span class="font-mono text-slate-300">${activeBranch.lat.toFixed(4)}, ${activeBranch.lng.toFixed(4)}</span></div>
+                <div class="flex justify-between"><span class="text-slate-400">2dsphere Index:</span><span class="text-emerald-400">Active</span></div>
+              </div>
+              <div>
+                <div class="flex justify-between text-sm mb-2">
+                  <span class="text-slate-300">Allowed Radius</span>
+                  <span class="font-mono text-emerald-400 font-bold">${activeBranch.allowedRadiusMeters}m</span>
+                </div>
+                <input id="radiusSlider" type="range" min="30" max="300" step="10" value="${activeBranch.allowedRadiusMeters}" class="w-full accent-emerald-500 cursor-pointer" />
+                <div class="flex justify-between text-[11px] text-slate-500 mt-1">
+                  <span>30m (Strict)</span>
+                  <span>100m (Default)</span>
+                  <span>300m</span>
+                </div>
+              </div>
+              <button id="saveGeofenceBtn" class="w-full py-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-semibold text-sm transition">
+                Save Geofence Policy
+              </button>
+            </div>
+          </div>
+        </section>
+      `;
+    }
+
+    function renderManagerDashboard() {
+      const branchId = state.activeBranchId;
+      const dues = state.payments.filter(p => p.branchId === branchId || state.activeRole === 'owner');
+      const offers = state.expiringOffers.filter(o => o.branchId === branchId);
+      const logs = state.staffLogs.filter(l => l.branchId === branchId);
+      const geoLogs = state.geofenceLogs.filter(g => g.branchId === branchId);
+      const clients = state.ptClients;
+
+      return `
+        <section class="space-y-6">
+          <div>
+            <h1 class="text-xl sm:text-2xl font-bold text-white">Branch Manager Operations</h1>
+            <p class="text-sm text-slate-400">Due collections, expiring offers, staff report approvals, PT assignments & GPS logs</p>
+          </div>
+
+          <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
+            <!-- Today's Due Payments -->
+            <div class="bg-slate-900/90 border border-slate-800 rounded-2xl p-5 space-y-3">
+              <div class="flex items-center justify-between">
+                <h2 class="font-semibold text-white">Today's Due Payments</h2>
+                <span class="text-xs px-2 py-0.5 rounded-full bg-amber-500/15 text-amber-300">${dues.filter(d => d.dueAmount > 0).length} pending</span>
+              </div>
+              <div class="divide-y divide-slate-800">
+                ${dues.map(d => `
+                  <div class="py-3 flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <p class="text-sm font-medium text-white">${d.member} <span class="text-xs text-slate-400">• ${d.pkg}</span></p>
+                      <p class="text-xs text-slate-400">Due: ${d.dueDate} • Paid ${INR(d.paid)} / ${INR(d.total)}</p>
+                    </div>
+                    <div class="flex items-center gap-2">
+                      ${d.dueAmount > 0 ? `
+                        <span class="text-sm font-semibold text-amber-400">${INR(d.dueAmount)}</span>
+                        <button data-collect="${d.id}" class="px-3 py-1.5 rounded-lg bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-300 border border-emerald-500/40 text-xs font-medium">
+                          Collect Due
+                        </button>
+                      ` : `<span class="text-xs px-2.5 py-1 rounded-full bg-emerald-500/15 text-emerald-300">Cleared</span>`}
+                    </div>
+                  </div>
+                `).join('')}
+              </div>
+            </div>
+
+            <!-- Trainer-to-Client PT Assignment -->
+            <div class="bg-slate-900/90 border border-slate-800 rounded-2xl p-5 space-y-3">
+              <h2 class="font-semibold text-white">Trainer-to-Client PT Assignment</h2>
+              <div class="divide-y divide-slate-800">
+                ${clients.map(c => `
+                  <div class="py-3 flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <p class="text-sm font-medium text-white">${c.name}</p>
+                      <p class="text-xs text-slate-400">${c.pkg} • ${c.sessionsLeft} sessions left</p>
+                    </div>
+                    <select data-assign-client="${c.id}" class="bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs text-slate-200">
+                      ${state.trainersList.map(t => `<option value="${t}" ${c.trainer === t ? 'selected' : ''}>${t}</option>`).join('')}
+                    </select>
+                  </div>
+                `).join('')}
+              </div>
+            </div>
+          </div>
+
+          <div class="grid grid-cols-1 lg:grid-cols-3 gap-6">
+            <!-- Staff Report Approvals -->
+            <div class="lg:col-span-2 bg-slate-900/90 border border-slate-800 rounded-2xl p-5 space-y-3">
+              <h2 class="font-semibold text-white">Staff Report Approvals</h2>
+              <div class="space-y-2.5">
+                ${logs.map(l => `
+                  <div class="p-3 rounded-xl bg-slate-950 border border-slate-800 flex flex-wrap items-center justify-between gap-3">
+                    <div>
+                      <p class="text-sm font-medium text-white">${l.staff} <span class="text-xs text-slate-400">(${l.dept} • ${l.time})</span></p>
+                      <p class="text-xs text-slate-300 mt-0.5">${l.summary}</p>
+                    </div>
+                    <div class="flex items-center gap-1.5">
+                      ${l.status === 'Pending' ? `
+                        <button data-approve-log="${l.id}" class="px-2.5 py-1 rounded-lg bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 text-xs">Approve</button>
+                        <button data-reject-log="${l.id}" class="px-2.5 py-1 rounded-lg bg-rose-500/20 text-rose-300 border border-rose-500/40 text-xs">Reject</button>
+                      ` : `<span class="text-xs px-2.5 py-1 rounded-full ${l.status === 'Approved' ? 'bg-emerald-500/15 text-emerald-300' : 'bg-rose-500/15 text-rose-300'}">${l.status}</span>`}
+                    </div>
+                  </div>
+                `).join('')}
+              </div>
+            </div>
+
+            <!-- Expiring Offers & Geofence Logs -->
+            <div class="space-y-6">
+              <div class="bg-slate-900/90 border border-slate-800 rounded-2xl p-5 space-y-2.5">
+                <h2 class="font-semibold text-white">Expiring Offers</h2>
+                ${offers.length ? offers.map(o => `
+                  <div class="p-2.5 rounded-xl bg-slate-950 border border-slate-800 text-xs">
+                    <div class="flex justify-between font-medium text-white"><span>${o.name}</span><span class="text-amber-300">${INR(o.deal)}</span></div>
+                    <p class="text-slate-400 mt-0.5">${o.interest} • ${o.validTill}</p>
+                  </div>
+                `).join('') : `<p class="text-xs text-slate-500">No offers expiring at this branch.</p>`}
+              </div>
+
+              <div class="bg-slate-900/90 border border-slate-800 rounded-2xl p-5 space-y-2.5">
+                <h2 class="font-semibold text-white">Geofence Login Logs</h2>
+                ${geoLogs.map(g => `
+                  <div class="flex items-center justify-between text-xs py-1.5 border-b border-slate-800/70 last:border-0">
+                    <div>
+                      <p class="text-slate-200 font-medium">${g.user}</p>
+                      <p class="text-slate-500">${g.time} • Dist ${g.dist}</p>
+                    </div>
+                    <span class="px-2 py-0.5 rounded ${g.result === 'ALLOWED' ? 'bg-emerald-500/15 text-emerald-300' : g.result === 'EXEMPT' ? 'bg-violet-500/15 text-violet-300' : 'bg-rose-500/15 text-rose-300'}">${g.result}</span>
+                  </div>
+                `).join('')}
+              </div>
+            </div>
+          </div>
+        </section>
+      `;
+    }
+
+    function renderTrainerDashboard() {
+      return `
+        <section class="space-y-6">
+          <div>
+            <h1 class="text-xl sm:text-2xl font-bold text-white">Trainer & Personal Trainer (PT) Dashboard</h1>
+            <p class="text-sm text-slate-400">Medical alert badges, remaining PT sessions, BMI/weight updates & session logger</p>
+          </div>
+
+          <div class="grid grid-cols-1 md:grid-cols-2 gap-5">
+            ${state.ptClients.map(c => `
+              <div class="bg-slate-900/90 border border-slate-800 rounded-2xl p-5 space-y-4">
+                <div class="flex items-start justify-between gap-2">
+                  <div>
+                    <h3 class="text-base font-bold text-white">${c.name}</h3>
+                    <p class="text-xs text-slate-400">${c.pkg} • Assigned: <span class="text-emerald-300">${c.trainer}</span></p>
+                  </div>
+                  <div class="text-right">
+                    <span class="inline-block px-2.5 py-1 rounded-lg bg-cyan-500/15 text-cyan-300 border border-cyan-500/30 text-xs font-semibold">
+                      ${c.sessionsLeft} sessions left
+                    </span>
+                    <p class="text-[11px] text-slate-500 mt-1">Exp: ${c.expiry}</p>
+                  </div>
+                </div>
+
+                <!-- Medical Alert Badges -->
+                <div class="flex flex-wrap gap-1.5">
+                  ${c.alerts.map(a => `
+                    <span class="text-[11px] px-2 py-0.5 rounded-full bg-rose-500/15 text-rose-300 border border-rose-500/30 font-medium">
+                      ⚠ ${a}
+                    </span>
+                  `).join('')}
+                  <span class="text-[11px] px-2 py-0.5 rounded-full bg-slate-800 text-slate-300">
+                    ${c.weightKg} kg • BMI ${c.bmi}
+                  </span>
+                </div>
+
+                <p class="text-xs text-slate-300 bg-slate-950 border border-slate-800 rounded-xl p-2.5">
+                  <span class="text-slate-500">Last note:</span> ${c.lastSession}
+                </p>
+
+                <!-- Session & Weight/BMI Logger -->
+                <form data-session-form="${c.id}" class="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                  <input type="number" step="0.1" name="weight" placeholder="Weight (kg)" value="${c.weightKg}" class="bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-2 text-xs text-white" />
+                  <input type="text" name="notes" placeholder="Workout / diet note..." required class="sm:col-span-2 bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-2 text-xs text-white" />
+                  <button type="submit" class="sm:col-span-3 py-2 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-semibold text-xs transition">
+                    Log PT Session (-1 Credit) & Update BMI
+                  </button>
+                </form>
+              </div>
+            `).join('')}
+          </div>
+        </section>
+      `;
+    }
+
+    function renderStaffDashboard() {
+      const branchId = state.activeBranchId;
+      const parking = state.parkingLogs.filter(p => p.branchId === branchId || true);
+      const cafe = state.cafeStock.filter(c => c.branchId === branchId || true);
+      const checkins = state.receptionCheckins.filter(r => r.branchId === branchId || true);
+
+      return `
+        <section class="space-y-5 max-w-3xl mx-auto">
+          <div>
+            <h1 class="text-xl sm:text-2xl font-bold text-white">Ground Staff Quick Console</h1>
+            <p class="text-sm text-slate-400">Mobile-first operational forms for Parking, Cafe/Kitchen & Reception</p>
+          </div>
+
+          <div class="grid grid-cols-3 gap-2 bg-slate-900 p-1.5 rounded-xl border border-slate-800">
+            <button data-staff-tab="parking" class="py-2 rounded-lg text-xs sm:text-sm font-semibold ${state.staffSubTab === 'parking' ? 'bg-emerald-500 text-slate-950' : 'text-slate-300'}">Parking</button>
+            <button data-staff-tab="cafe" class="py-2 rounded-lg text-xs sm:text-sm font-semibold ${state.staffSubTab === 'cafe' ? 'bg-emerald-500 text-slate-950' : 'text-slate-300'}">Chef / Cafe</button>
+            <button data-staff-tab="reception" class="py-2 rounded-lg text-xs sm:text-sm font-semibold ${state.staffSubTab === 'reception' ? 'bg-emerald-500 text-slate-950' : 'text-slate-300'}">Reception</button>
+          </div>
+
+          ${state.staffSubTab === 'parking' ? `
+            <div class="bg-slate-900/90 border border-slate-800 rounded-2xl p-5 space-y-4">
+              <form id="parkingForm" class="flex flex-col sm:flex-row gap-2">
+                <input name="vehicle" required placeholder="Vehicle No (e.g. MP04-AB-1234)" class="flex-1 bg-slate-950 border border-slate-700 rounded-xl px-3 py-2.5 text-sm" />
+                <select name="type" class="bg-slate-950 border border-slate-700 rounded-xl px-3 py-2.5 text-sm">
+                  <option>Car</option>
+                  <option>Bike</option>
+                </select>
+                <button class="px-4 py-2.5 rounded-xl bg-emerald-500 text-slate-950 font-semibold text-sm">Log Entry</button>
+              </form>
+              <div class="divide-y divide-slate-800">
+                ${parking.map(p => `
+                  <div class="py-2.5 flex justify-between text-sm">
+                    <span class="font-mono text-white">${p.vehicle} <span class="text-xs text-slate-400">(${p.type} • ${p.slot})</span></span>
+                    <span class="text-xs text-emerald-300">${p.time} • ${p.status}</span>
+                  </div>
+                `).join('')}
+              </div>
+            </div>
+          ` : state.staffSubTab === 'cafe' ? `
+            <div class="bg-slate-900/90 border border-slate-800 rounded-2xl p-5 space-y-4">
+              <form id="cafeForm" class="flex flex-col sm:flex-row gap-2">
+                <input name="item" required placeholder="Stock item / expense" class="flex-1 bg-slate-950 border border-slate-700 rounded-xl px-3 py-2.5 text-sm" />
+                <input name="qty" type="number" required placeholder="Qty" class="w-24 bg-slate-950 border border-slate-700 rounded-xl px-3 py-2.5 text-sm" />
+                <button class="px-4 py-2.5 rounded-xl bg-emerald-500 text-slate-950 font-semibold text-sm">Update Stock</button>
+              </form>
+              <div class="divide-y divide-slate-800">
+                ${cafe.map(c => `
+                  <div class="py-2.5 flex justify-between items-center text-sm">
+                    <div>
+                      <p class="text-white font-medium">${c.item}</p>
+                      <p class="text-xs text-slate-400">Unit cost: ${INR(c.unitCost)}</p>
+                    </div>
+                    <span class="text-xs px-2.5 py-1 rounded-full ${c.qty <= 3 ? 'bg-amber-500/15 text-amber-300' : 'bg-emerald-500/15 text-emerald-300'}">${c.qty} left</span>
+                  </div>
+                `).join('')}
+              </div>
+            </div>
+          ` : `
+            <div class="bg-slate-900/90 border border-slate-800 rounded-2xl p-5 space-y-4">
+              <form id="receptionForm" class="flex flex-col sm:flex-row gap-2">
+                <input name="member" required placeholder="Member Name" class="flex-1 bg-slate-950 border border-slate-700 rounded-xl px-3 py-2.5 text-sm" />
+                <button class="px-4 py-2.5 rounded-xl bg-emerald-500 text-slate-950 font-semibold text-sm">Check-In</button>
+              </form>
+              <div class="divide-y divide-slate-800">
+                ${checkins.map(r => `
+                  <div class="py-2.5 flex justify-between text-sm">
+                    <span class="text-white font-medium">${r.member} <span class="text-xs text-slate-400">• ${r.time}</span></span>
+                    <span class="text-xs ${r.duesFlag.includes('Due') ? 'text-amber-300' : 'text-emerald-300'}">${r.duesFlag}</span>
+                  </div>
+                `).join('')}
+              </div>
+            </div>
+          `}
+        </section>
+      `;
+    }
+
+    function renderEnquiryWizard() {
+      const w = state.enquiryWizard;
+      const pricing = calculatePackagePricing(w.category, w.durationMonths);
+      const effectiveDeal = w.customDeal !== '' ? Number(w.customDeal) : pricing.total;
+      const paid = Number(w.paidAmount || 0);
+      const due = Math.max(0, effectiveDeal - paid);
+
+      return `
+        <section class="space-y-6 max-w-4xl mx-auto">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h1 class="text-xl sm:text-2xl font-bold text-white">Interactive Enquiry & Package Explainer</h1>
+              <p class="text-sm text-slate-400">3-step digital onboarding with live ₹500 registration + 18% GST calculation</p>
+            </div>
+            <div class="flex items-center gap-1.5 text-xs">
+              ${[1, 2, 3].map(s => `
+                <button data-wizard-step="${s}" class="px-3 py-1.5 rounded-lg border ${w.step === s ? 'bg-emerald-500 text-slate-950 border-emerald-500 font-bold' : 'bg-slate-900 text-slate-300 border-slate-700'}">Step ${s}</button>
+              `).join('')}
+            </div>
+          </div>
+
+          <div class="bg-slate-900/90 border border-slate-800 rounded-2xl p-6 space-y-5">
+            ${w.step === 1 ? `
+              <h2 class="font-semibold text-white text-lg">Step 1 — Personal & Medical Profile</h2>
+              <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div>
+                  <label class="text-xs text-slate-400">Full Name *</label>
+                  <input id="wizName" value="${w.name}" placeholder="e.g. Aarav Kulkarni" class="mt-1 w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2.5 text-sm" />
+                </div>
+                <div>
+                  <label class="text-xs text-slate-400">Phone *</label>
+                  <input id="wizPhone" value="${w.phone}" placeholder="98260xxxxx" class="mt-1 w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2.5 text-sm" />
+                </div>
+                <div>
+                  <label class="text-xs text-slate-400">Time Slot</label>
+                  <select id="wizSlot" class="mt-1 w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2.5 text-sm">
+                    <option ${w.timeSlot === 'Morning (6-9 AM)' ? 'selected' : ''}>Morning (6-9 AM)</option>
+                    <option ${w.timeSlot === 'Evening (6-8 PM)' ? 'selected' : ''}>Evening (6-8 PM)</option>
+                    <option ${w.timeSlot === 'Night (8-10 PM)' ? 'selected' : ''}>Night (8-10 PM)</option>
+                  </select>
+                </div>
+                <div class="grid grid-cols-2 gap-2">
+                  <div>
+                    <label class="text-xs text-slate-400">Height (cm)</label>
+                    <input id="wizHeight" type="number" value="${w.heightCm}" class="mt-1 w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2.5 text-sm" />
+                  </div>
+                  <div>
+                    <label class="text-xs text-slate-400">Weight (kg)</label>
+                    <input id="wizWeight" type="number" value="${w.weightKg}" class="mt-1 w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2.5 text-sm" />
+                  </div>
+                </div>
+              </div>
+              <div>
+                <p class="text-xs text-slate-400 mb-2">Medical Alert Quick Toggles</p>
+                <div class="flex flex-wrap gap-2">
+                  ${MEDICAL_FLAGS.map(flag => {
+                    const active = w.medicals.includes(flag);
+                    return `<button data-med-toggle="${flag}" class="px-3 py-1.5 rounded-full text-xs border ${active ? 'bg-rose-500/20 border-rose-500 text-rose-200' : 'bg-slate-950 border-slate-700 text-slate-300'}">${flag}</button>`;
+                  }).join('')}
+                </div>
+              </div>
+              <div class="flex justify-end">
+                <button data-wizard-step="2" class="px-5 py-2.5 rounded-xl bg-emerald-500 text-slate-950 font-semibold text-sm">Next: Package Explainer →</button>
+              </div>
+            ` : w.step === 2 ? `
+              <h2 class="font-semibold text-white text-lg">Step 2 — Package & Facility Explainer</h2>
+              <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+                ${PACKAGE_CATEGORIES.map(cat => `
+                  <button data-pkg-cat="${cat.name}" class="text-left p-4 rounded-xl border transition ${w.category === cat.name ? 'bg-emerald-500/15 border-emerald-500' : 'bg-slate-950 border-slate-800 hover:border-slate-600'}">
+                    <p class="font-semibold text-white text-sm">${cat.name}</p>
+                    <p class="text-xs text-slate-400 mt-1">${cat.facilities}</p>
+                  </button>
+                `).join('')}
+              </div>
+              <div>
+                <p class="text-xs text-slate-400 mb-2">Duration</p>
+                <div class="flex flex-wrap gap-2">
+                  ${DURATIONS.map(m => `
+                    <button data-pkg-dur="${m}" class="px-4 py-2 rounded-xl text-sm border ${w.durationMonths === m ? 'bg-cyan-500/20 border-cyan-400 text-cyan-200 font-semibold' : 'bg-slate-950 border-slate-700 text-slate-300'}">${m} ${m === 1 ? 'Month' : 'Months'}</button>
+                  `).join('')}
+                </div>
+              </div>
+              <div class="p-4 rounded-xl bg-slate-950 border border-slate-800 flex flex-wrap items-center justify-between gap-4">
+                <div class="text-xs text-slate-400 space-y-1">
+                  <p>Package Price: <span class="text-white font-medium">${INR(pricing.packagePrice)}</span></p>
+                  <p>Registration Fee: <span class="text-white font-medium">${INR(pricing.registrationFee)}</span> • GST (18%): <span class="text-white font-medium">${INR(pricing.gst)}</span></p>
+                </div>
+                <div class="text-right">
+                  <p class="text-xs text-slate-400">Calculated Total</p>
+                  <p class="text-2xl font-bold text-emerald-400">${INR(pricing.total)}</p>
+                </div>
+              </div>
+              <div class="flex justify-between">
+                <button data-wizard-step="1" class="px-4 py-2.5 rounded-xl bg-slate-800 text-slate-200 text-sm">← Back</button>
+                <button data-wizard-step="3" class="px-5 py-2.5 rounded-xl bg-emerald-500 text-slate-950 font-semibold text-sm">Next: Deal & Payment →</button>
+              </div>
+            ` : `
+              <h2 class="font-semibold text-white text-lg">Step 3 — Customized Deal & Payment Entry</h2>
+              <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div>
+                  <label class="text-xs text-slate-400">Customized Deal (default ${INR(pricing.total)})</label>
+                  <input id="wizDeal" type="number" value="${w.customDeal}" placeholder="${pricing.total}" class="mt-1 w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2.5 text-sm" />
+                </div>
+                <div>
+                  <label class="text-xs text-slate-400">Paid Amount (₹)</label>
+                  <input id="wizPaid" type="number" value="${w.paidAmount}" placeholder="0" class="mt-1 w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2.5 text-sm" />
+                </div>
+                <div>
+                  <label class="text-xs text-slate-400">Payment Mode</label>
+                  <select id="wizMode" class="mt-1 w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2.5 text-sm">
+                    <option ${w.paymentMode === 'UPI' ? 'selected' : ''}>UPI</option>
+                    <option ${w.paymentMode === 'Card' ? 'selected' : ''}>Card</option>
+                    <option ${w.paymentMode === 'Cash' ? 'selected' : ''}>Cash</option>
+                  </select>
+                </div>
+                <div>
+                  <label class="text-xs text-slate-400">Next Due Date</label>
+                  <input id="wizDueDate" type="date" value="${w.nextDueDate}" class="mt-1 w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2.5 text-sm" />
+                </div>
+              </div>
+              <div class="p-4 rounded-xl bg-slate-950 border border-slate-800 flex items-center justify-between">
+                <span class="text-sm text-slate-300">Auto-Calculated Due Amount</span>
+                <span class="text-xl font-bold ${due > 0 ? 'text-amber-400' : 'text-emerald-400'}">${INR(due)}</span>
+              </div>
+              <div class="flex justify-between">
+                <button data-wizard-step="2" class="px-4 py-2.5 rounded-xl bg-slate-800 text-slate-200 text-sm">← Back</button>
+                <button id="submitEnquiryBtn" class="px-6 py-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold text-sm">Confirm & Save Enquiry</button>
+              </div>
+            `}
+          </div>
+
+          ${w.submittedList.length ? `
+            <div class="bg-slate-900/90 border border-slate-800 rounded-2xl p-5 space-y-2.5">
+              <h3 class="font-semibold text-white text-sm">Recently Created Enquiries (Live Demo State)</h3>
+              ${w.submittedList.map(item => `
+                <div class="p-3 rounded-xl bg-slate-950 border border-slate-800 flex flex-wrap justify-between gap-2 text-xs">
+                  <div>
+                    <span class="font-semibold text-white">${item.name}</span>
+                    <span class="text-slate-400"> • ${item.category} (${item.durationMonths}M) • ${item.branchName}</span>
+                  </div>
+                  <div class="text-right">
+                    <span class="text-emerald-400 font-semibold">Paid ${INR(item.paid)}</span>
+                    <span class="text-amber-400 ml-2">Due ${INR(item.due)}</span>
+                  </div>
+                </div>
+              `).join('')}
+            </div>
+          ` : ''}
+        </section>
+      `;
+    }
+
+    function renderCronTab() {
+      return `
+        <section class="space-y-6">
+          <div>
+            <h1 class="text-xl sm:text-2xl font-bold text-white">node-cron Automated Workflows</h1>
+            <p class="text-sm text-slate-400">6 scheduled jobs from specification — click "Run Now" to simulate execution & append activity log</p>
+          </div>
+
+          <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+            ${state.cronJobs.map(job => `
+              <div class="bg-slate-900/90 border border-slate-800 rounded-2xl p-5 flex flex-col justify-between gap-4">
+                <div class="space-y-2">
+                  <div class="flex items-center justify-between gap-2">
+                    <code class="text-xs px-2 py-1 rounded bg-slate-950 border border-slate-700 text-cyan-300">${job.schedule}</code>
+                    <span class="text-[11px] text-slate-400">${job.label}</span>
+                  </div>
+                  <h3 class="font-semibold text-white">${job.name}</h3>
+                  <p class="text-xs text-slate-400 leading-relaxed">${job.desc}</p>
+                </div>
+                <div class="flex items-center justify-between pt-3 border-t border-slate-800">
+                  <span class="text-[11px] text-slate-500">Last: ${job.lastRun}</span>
+                  <button data-run-cron="${job.id}" class="px-3 py-1.5 rounded-lg bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-300 border border-emerald-500/40 text-xs font-semibold">
+                    Run Now
+                  </button>
+                </div>
+              </div>
+            `).join('')}
+          </div>
+        </section>
+      `;
+    }
+
+    function renderLoginModal() {
+      if (!state.loginModalOpen) return '';
+      const branch = state.branches[state.activeBranchId];
+      const geo = getGeofenceEvaluation();
+
+      return `
+        <div id="loginModalBackdrop" class="fixed inset-0 z-50 bg-slate-950/80 backdrop-blur-sm flex items-center justify-center p-4">
+          <div class="w-full max-w-md bg-slate-900 border border-slate-700 rounded-2xl p-6 space-y-4 shadow-2xl">
+            <div class="flex items-center justify-between">
+              <div>
+                <h3 class="text-lg font-bold text-white">Geofenced Login Verification</h3>
+                <p class="text-xs text-slate-400">POST /api/auth/login • ${branch.name}</p>
+              </div>
+              <button id="closeLoginModalBtn" class="text-slate-400 hover:text-white text-lg px-2">✕</button>
+            </div>
+
+            <div class="p-3.5 rounded-xl bg-slate-950 border border-slate-800 text-xs space-y-1.5">
+              <div class="flex justify-between"><span class="text-slate-400">Role:</span><span class="text-white uppercase font-semibold">${state.activeRole}</span></div>
+              <div class="flex justify-between"><span class="text-slate-400">Haversine Distance:</span><span class="font-mono ${geo.allowed ? 'text-emerald-400' : 'text-rose-400'}">${geo.label}</span></div>
+              <div class="flex justify-between"><span class="text-slate-400">GPS Accuracy:</span><span class="font-mono ${state.gpsAccuracyMeters > 150 ? 'text-amber-400' : 'text-slate-200'}">${state.gpsAccuracyMeters}m (limit 150m)</span></div>
+            </div>
+
+            <div class="space-y-2.5">
+              <input id="loginEmailInput" value="${state.loginEmail}" class="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2.5 text-sm" placeholder="staff@pulseops.in" />
+              <input type="password" value="••••••••••••" class="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2.5 text-sm" />
+            </div>
+
+            ${state.loginStatus === 'verifying' ? `
+              <div class="p-3 rounded-xl bg-cyan-500/10 border border-cyan-500/30 text-cyan-200 text-xs flex items-center gap-2">
+                <span class="h-2.5 w-2.5 rounded-full bg-cyan-400 animate-ping"></span>
+                <span>Verifying gym location via Haversine formula...</span>
+              </div>
+            ` : state.loginStatus === 'success' ? `
+              <div class="p-3 rounded-xl bg-emerald-500/15 border border-emerald-500/40 text-emerald-200 text-xs">
+                ✓ 200 OK — ${state.loginMessage}
+              </div>
+            ` : state.loginStatus === 'denied' ? `
+              <div class="p-3 rounded-xl bg-rose-500/15 border border-rose-500/40 text-rose-200 text-xs">
+                ✕ 403 Forbidden — ${state.loginMessage}
+              </div>
+            ` : ''}
+
+            <button id="simulateLoginBtn" class="w-full py-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold text-sm transition">
+              Verify GPS & Login
+            </button>
+          </div>
+        </div>
+      `;
+    }
+
+    function render() {
+      const root = document.getElementById('app');
+      let mainContent = '';
+
+      if (state.activeTab === 'enquiry') {
+        mainContent = renderEnquiryWizard();
+      } else if (state.activeTab === 'cron') {
+        mainContent = renderCronTab();
+      } else {
+        if (state.activeRole === 'owner') mainContent = renderOwnerDashboard();
+        else if (state.activeRole === 'manager') mainContent = renderManagerDashboard();
+        else if (state.activeRole === 'trainer') mainContent = renderTrainerDashboard();
+        else mainContent = renderStaffDashboard();
+      }
+
+      root.innerHTML = `
+        ${renderTopBar()}
+        <main class="flex-1 max-w-7xl w-full mx-auto px-4 py-6 grid grid-cols-1 lg:grid-cols-12 gap-6">
+          <div class="lg:col-span-9">${mainContent}</div>
+          <aside class="lg:col-span-3 space-y-4">
+            <div class="bg-slate-900/90 border border-slate-800 rounded-2xl p-4 space-y-3 sticky top-28">
+              <div class="flex items-center justify-between">
+                <h3 class="text-xs font-bold uppercase tracking-wider text-slate-300">Live Activity Feed</h3>
+                <span class="h-2 w-2 rounded-full bg-emerald-400"></span>
+              </div>
+              <div class="space-y-2.5 max-h-[60vh] overflow-y-auto pr-1">
+                ${state.activityLog.map(a => `
+                  <div class="p-2.5 rounded-xl bg-slate-950 border border-slate-800/90 text-xs">
+                    <p class="text-slate-200 leading-snug">${a.text}</p>
+                    <p class="text-[10px] text-slate-500 mt-1">${a.time}</p>
+                  </div>
+                `).join('')}
+              </div>
+            </div>
+          </aside>
+        </main>
+        ${state.toast ? `
+          <div class="fixed bottom-5 right-5 z-50 px-4 py-3 rounded-xl border shadow-xl text-sm font-medium ${
+            state.toast.tone === 'rose' ? 'bg-rose-950/95 border-rose-500/60 text-rose-200' : 'bg-emerald-950/95 border-emerald-500/60 text-emerald-200'
+          }">
+            ${state.toast.text}
+          </div>
+        ` : ''}
+        ${renderLoginModal()}
+      `;
+
+      bindEvents();
+    }
+
+    // =========================================================================
+    // 5. Event Bindings
+    // =========================================================================
+    function bindEvents() {
+      const branchSwitcher = document.getElementById('branchSwitcher');
+      if (branchSwitcher) {
+        branchSwitcher.onchange = (e) => {
+          state.activeBranchId = e.target.value;
+          pushToast(`Switched branch to ${state.branches[state.activeBranchId].name}`);
+          render();
+        };
+      }
+
+      const roleSwitcher = document.getElementById('roleSwitcher');
+      if (roleSwitcher) {
+        roleSwitcher.onchange = (e) => {
+          state.activeRole = e.target.value;
+          state.activeTab = 'dashboard';
+          pushToast(`Role view: ${e.target.options[e.target.selectedIndex].text}`);
+          render();
+        };
+      }
+
+      document.querySelectorAll('[data-geo]').forEach(btn => {
+        btn.onclick = () => applyGeofenceMode(btn.dataset.geo);
+      });
+
+      document.querySelectorAll('[data-tab]').forEach(btn => {
+        btn.onclick = () => {
+          state.activeTab = btn.dataset.tab;
+          render();
+        };
+      });
+
+      // Owner controls
+      const drill = document.getElementById('ownerDrillDown');
+      if (drill) {
+        drill.onchange = (e) => {
+          state.ownerDrillDownBranch = e.target.value;
+          render();
+        };
+      }
+      const slider = document.getElementById('radiusSlider');
+      if (slider) {
+        slider.oninput = (e) => {
+          state.branches[state.activeBranchId].allowedRadiusMeters = Number(e.target.value);
+          render();
+        };
+      }
+      const saveGeo = document.getElementById('saveGeofenceBtn');
+      if (saveGeo) {
+        saveGeo.onclick = () => {
+          const b = state.branches[state.activeBranchId];
+          pushToast(`Updated ${b.name} geofence to ${b.allowedRadiusMeters}m`);
+          render();
+        };
+      }
+
+      // Manager actions
+      document.querySelectorAll('[data-collect]').forEach(btn => {
+        btn.onclick = () => {
+          const p = state.payments.find(x => x.id === btn.dataset.collect);
+          if (p) {
+            pushToast(`Collected ${INR(p.dueAmount)} from ${p.member}`);
+            state.branches[p.branchId].revenue += p.dueAmount;
+            state.branches[p.branchId].dues = Math.max(0, state.branches[p.branchId].dues - p.dueAmount);
+            p.paid += p.dueAmount;
+            p.dueAmount = 0;
+            p.status = 'Cleared';
+            render();
+          }
+        };
+      });
+
+      document.querySelectorAll('[data-assign-client]').forEach(sel => {
+        sel.onchange = (e) => {
+          const client = state.ptClients.find(c => c.id === sel.dataset.assignClient);
+          if (client) {
+            client.trainer = e.target.value;
+            pushToast(`Assigned ${e.target.value} to ${client.name}`);
+            render();
+          }
+        };
+      });
+
+      document.querySelectorAll('[data-approve-log]').forEach(btn => {
+        btn.onclick = () => {
+          const l = state.staffLogs.find(x => x.id === btn.dataset.approveLog);
+          if (l) { l.status = 'Approved'; pushToast(`Approved log by ${l.staff}`); render(); }
+        };
+      });
+      document.querySelectorAll('[data-reject-log]').forEach(btn => {
+        btn.onclick = () => {
+          const l = state.staffLogs.find(x => x.id === btn.dataset.rejectLog);
+          if (l) { l.status = 'Rejected'; pushToast(`Rejected log by ${l.staff}`, 'rose'); render(); }
+        };
+      });
+
+      // Trainer session forms
+      document.querySelectorAll('[data-session-form]').forEach(form => {
+        form.onsubmit = (e) => {
+          e.preventDefault();
+          const client = state.ptClients.find(c => c.id === form.dataset.sessionForm);
+          if (!client) return;
+          const weight = parseFloat(form.weight.value) || client.weightKg;
+          const notes = form.notes.value.trim();
+          client.weightKg = weight;
+          client.bmi = Number((weight / Math.pow(1.72, 2)).toFixed(1));
+          client.sessionsLeft = Math.max(0, client.sessionsLeft - 1);
+          client.lastSession = notes;
+          pushToast(`Logged PT session for ${client.name} (${client.sessionsLeft} left)`);
+          render();
+        };
+      });
+
+      // Ground Staff
+      document.querySelectorAll('[data-staff-tab]').forEach(btn => {
+        btn.onclick = () => { state.staffSubTab = btn.dataset.staffTab; render(); };
+      });
+      const parkingForm = document.getElementById('parkingForm');
+      if (parkingForm) {
+        parkingForm.onsubmit = (e) => {
+          e.preventDefault();
+          state.parkingLogs.unshift({
+            id: 'PK-' + Date.now(),
+            branchId: state.activeBranchId,
+            vehicle: parkingForm.vehicle.value.toUpperCase(),
+            type: parkingForm.type.value,
+            slot: 'A-' + Math.floor(10 + Math.random() * 20),
+            time: 'Just now',
+            status: 'Parked'
+          });
+          pushToast(`Logged vehicle ${parkingForm.vehicle.value.toUpperCase()}`);
+          render();
+        };
+      }
+      const cafeForm = document.getElementById('cafeForm');
+      if (cafeForm) {
+        cafeForm.onsubmit = (e) => {
+          e.preventDefault();
+          state.cafeStock.unshift({
+            id: 'CF-' + Date.now(),
+            branchId: state.activeBranchId,
+            item: cafeForm.item.value,
+            qty: Number(cafeForm.qty.value),
+            unitCost: 500,
+            status: 'Updated'
+          });
+          pushToast(`Updated cafe stock: ${cafeForm.item.value}`);
+          render();
+        };
+      }
+      const receptionForm = document.getElementById('receptionForm');
+      if (receptionForm) {
+        receptionForm.onsubmit = (e) => {
+          e.preventDefault();
+          state.receptionCheckins.unshift({
+            id: 'RC-' + Date.now(),
+            branchId: state.activeBranchId,
+            member: receptionForm.member.value,
+            slot: 'Live',
+            time: 'Just now',
+            duesFlag: 'Cleared'
+          });
+          pushToast(`Checked in ${receptionForm.member.value}`);
+          render();
+        };
+      }
+
+      // Enquiry Wizard
+      const captureWizardInputs = () => {
+        const w = state.enquiryWizard;
+        const n = document.getElementById('wizName'); if (n) w.name = n.value;
+        const p = document.getElementById('wizPhone'); if (p) w.phone = p.value;
+        const s = document.getElementById('wizSlot'); if (s) w.timeSlot = s.value;
+        const h = document.getElementById('wizHeight'); if (h) w.heightCm = h.value;
+        const wt = document.getElementById('wizWeight'); if (wt) w.weightKg = wt.value;
+        const d = document.getElementById('wizDeal'); if (d) w.customDeal = d.value;
+        const pd = document.getElementById('wizPaid'); if (pd) w.paidAmount = pd.value;
+        const md = document.getElementById('wizMode'); if (md) w.paymentMode = md.value;
+        const dd = document.getElementById('wizDueDate'); if (dd) w.nextDueDate = dd.value;
+      };
+
+      document.querySelectorAll('[data-wizard-step]').forEach(btn => {
+        btn.onclick = () => {
+          captureWizardInputs();
+          state.enquiryWizard.step = Number(btn.dataset.wizardStep);
+          render();
+        };
+      });
+
+      document.querySelectorAll('[data-med-toggle]').forEach(btn => {
+        btn.onclick = () => {
+          captureWizardInputs();
+          const flag = btn.dataset.medToggle;
+          const arr = state.enquiryWizard.medicals;
+          const idx = arr.indexOf(flag);
+          if (idx >= 0) arr.splice(idx, 1); else arr.push(flag);
+          render();
+        };
+      });
+
+      document.querySelectorAll('[data-pkg-cat]').forEach(btn => {
+        btn.onclick = () => { state.enquiryWizard.category = btn.dataset.pkgCat; render(); };
+      });
+      document.querySelectorAll('[data-pkg-dur]').forEach(btn => {
+        btn.onclick = () => { state.enquiryWizard.durationMonths = Number(btn.dataset.pkgDur); render(); };
+      });
+
+      const submitEnquiryBtn = document.getElementById('submitEnquiryBtn');
+      if (submitEnquiryBtn) {
+        submitEnquiryBtn.onclick = () => {
+          captureWizardInputs();
+          const w = state.enquiryWizard;
+          const pricing = calculatePackagePricing(w.category, w.durationMonths);
+          const deal = w.customDeal !== '' ? Number(w.customDeal) : pricing.total;
+          const paid = Number(w.paidAmount || 0);
+          const due = Math.max(0, deal - paid);
+          const name = w.name.trim() || 'Walk-In Member';
+          const branch = state.branches[state.activeBranchId];
+
+          w.submittedList.unshift({
+            name,
+            category: w.category,
+            durationMonths: w.durationMonths,
+            branchName: branch.shortName,
+            paid,
+            due
+          });
+          branch.revenue += paid;
+          branch.dues += due;
+          branch.activeMembers += 1;
+
+          w.name = ''; w.phone = ''; w.customDeal = ''; w.paidAmount = ''; w.step = 1;
+          pushToast(`Saved enquiry for ${name} (Paid ${INR(paid)}, Due ${INR(due)})`);
+          render();
+        };
+      }
+
+      // Cron Jobs
+      document.querySelectorAll('[data-run-cron]').forEach(btn => {
+        btn.onclick = () => {
+          const job = state.cronJobs.find(c => c.id === btn.dataset.runCron);
+          if (job) {
+            job.lastRun = 'Just now';
+            pushToast(`Cron [${job.schedule}] ${job.name} executed`);
+            render();
+          }
+        };
+      });
+
+      // Login Modal
+      const openLogin = document.getElementById('openLoginModalBtn');
+      if (openLogin) {
+        openLogin.onclick = () => {
+          state.loginStatus = 'idle';
+          state.loginMessage = '';
+          state.loginModalOpen = true;
+          render();
+        };
+      }
+      const closeLogin = document.getElementById('closeLoginModalBtn');
+      if (closeLogin) {
+        closeLogin.onclick = () => { state.loginModalOpen = false; render(); };
+      }
+      const simLogin = document.getElementById('simulateLoginBtn');
+      if (simLogin) {
+        simLogin.onclick = () => {
+          state.loginStatus = 'verifying';
+          render();
+          setTimeout(() => {
+            const geo = getGeofenceEvaluation();
+            if (geo.allowed) {
+              state.loginStatus = 'success';
+              state.loginMessage = `Attendance marked for ${state.branches[state.activeBranchId].name} (${geo.detail}).`;
+              pushToast(`Geofenced login OK — Attendance marked`);
+            } else {
+              state.loginStatus = 'denied';
+              state.loginMessage = geo.code === 'SPOOF_RISK'
+                ? 'GPS accuracy > 150m rejected (anti-spoofing guard).'
+                : 'Login denied: You are outside the gym premises.';
+              pushToast(`403 Login denied (${geo.code})`, 'rose');
+            }
+            render();
+          }, 650);
+        };
+      }
+    }
+
+    // Initial render
+    render();
+  </script>
+</body>
+</html>
